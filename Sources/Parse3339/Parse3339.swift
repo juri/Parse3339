@@ -68,6 +68,15 @@ public struct Parts: Sendable {
     public var zoneSeconds: Int {
         (self.zone ?? 0) * 60
     }
+
+    /// The time stamp as whole seconds since 1970-01-01T00:00:00Z, without the second fraction.
+    ///
+    /// A leap second (60) rolls over to the next minute, as with `timegm`.
+    public var unixTime: Int64 {
+        let days = Int64(daysFromCivil(year: self.year, month: self.month, day: self.day))
+        let seconds = self.hour * 3600 + self.minute * 60 + self.second
+        return days * 86400 + Int64(seconds - self.zoneSeconds)
+    }
 }
 
 #if WithFoundation
@@ -75,22 +84,7 @@ public struct Parts: Sendable {
 extension Parts {
     /// Parts as a `Date` value.
     public var date: Date {
-        var t = tm(
-            tm_sec: Int32(self.second),
-            tm_min: Int32(self.minute),
-            tm_hour: Int32(self.hour),
-            tm_mday: Int32(self.day),
-            tm_mon: Int32(self.month - 1),
-            tm_year: Int32(self.year - 1900),
-            tm_wday: 0,
-            tm_yday: 0,
-            tm_isdst: 0,
-            tm_gmtoff: 0,
-            tm_zone: nil,
-        )
-        let timet = timegm(&t)
-        let offsetTimet = timet - self.zoneSeconds
-        var timeInterval = TimeInterval(offsetTimet)
+        var timeInterval = TimeInterval(self.unixTime)
         timeInterval += TimeInterval(self.nanosecond) / 1_000_000_000
         return Date(timeIntervalSince1970: timeInterval)
     }
@@ -368,6 +362,20 @@ private func checkMinute(_ minute: Int) -> Bool {
 
 private func checkSecond(_ second: Int) -> Bool {
     second >= 0 && second < 61
+}
+
+/// The number of days from 1970-01-01 to a date in the proleptic Gregorian calendar. Negative before 1970.
+///
+/// This is `days_from_civil` of Howard Hinnant, <https://howardhinnant.github.io/date_algorithms.html>. The year starts
+/// in March, so that the leap day is the last day of the year.
+private func daysFromCivil(year: Int, month: Int, day: Int) -> Int {
+    let y = month <= 2 ? year - 1 : year
+    let era = (y >= 0 ? y : y - 399) / 400
+    let yearOfEra = y - era * 400 // 0...399
+    let shiftedMonth = month > 2 ? month - 3 : month + 9 // March is 0
+    let dayOfYear = (153 * shiftedMonth + 2) / 5 + day - 1 // 0...365
+    let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear // 0...146096
+    return era * 146_097 + dayOfEra - 719_468
 }
 
 private func power10(_ n: Int) -> Int {
